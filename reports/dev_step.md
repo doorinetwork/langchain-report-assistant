@@ -103,3 +103,6 @@ HTTP 500 POST /api/v1/agent/ask
 |/api/v1/agent/ask|	Agent 질문 실행	|Agent 미구현|
 |/api/v1/agent/runs/{request_id}	|실행 이력 조회	|미구현|
 |/api/v1/rag/debug	|RAG 디버깅	|미구현|
+
+`002_test.py`를 통과하며 현재 단계에서 위의 미구현 사항들을 확인할 수 있다.
+
