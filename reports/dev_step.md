@@ -247,7 +247,7 @@ snapshot tables: 10
 ## E5 Query Embedding [`요구사항 B-04`]
 
 ### app/rag/embeddings.py 작성
-[해결] query를 E5 모델에 전달하고 CUDA 벡터 생성
+[해결] query를 E5 모델에 전달하고 CUDA 벡터 생성  
 [결과확인]
 ```
 $ python -c "from app.rag.embeddings import QueryEmbedder; e=QueryEmbedder(); v=e.embed_query('실험 결과를 분석해줘'); print(e.get_status()); print('dimension:',len(v)); print('finite:',all(map(__import__('math').isfinite,v)))"
@@ -256,3 +256,7 @@ Loading weights: 100%|███████████████████�
 dimension: 384
 finite: True
 ``` 
+
+## Agent와 Tool 계약 생성 후 DB 조회 경로 연결: Agent·Tool·Validator·Retriever
+
+### 
