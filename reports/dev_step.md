@@ -244,3 +244,15 @@ snapshot tables: 10
 ```
 최초 DB의 스냅샷을 저장했다: `outputs/db_before.json`
 
+## E5 Query Embedding [`요구사항 B-04`]
+
+### app/rag/embeddings.py 작성
+[해결] query를 E5 모델에 전달하고 CUDA 벡터 생성
+[결과확인]
+```
+$ python -c "from app.rag.embeddings import QueryEmbedder; e=QueryEmbedder(); v=e.embed_query('실험 결과를 분석해줘'); print(e.get_status()); print('dimension:',len(v)); print('finite:',all(map(__import__('math').isfinite,v)))"
+Loading weights: 100%|███████████████████████████████████████████████████████████████████████████████████████████████████████| 199/199 [00:00<00:00, 2612.57it/s]
+{'loaded': True, 'model': 'intfloat/multilingual-e5-small', 'device': 'cuda:0', 'dimension': 384, 'query_prefix': 'query: ', 'normalized': True}
+dimension: 384
+finite: True
+``` 
