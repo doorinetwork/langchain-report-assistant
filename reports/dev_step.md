@@ -1,6 +1,6 @@
 # LangChain report assistant 구현 프로젝트: 요구사항에서 시스템 설계와 구현까지
 
-## 초기 설정 [`요구사항 B-01, B-02`]
+## 1. 초기 설정 [`요구사항 B-01, B-02`]
 
 ### initial project structure setup
 SRS에 제시된 폴더 구조와 파일들을 생성한다. 파일은 빈 내용으로 시작한다.
@@ -106,7 +106,7 @@ HTTP 500 POST /api/v1/agent/ask
 
 `002_test.py`를 통과하며 현재 단계의 미구현 사항들을 조회할 수 있다. 이제 다음 단계로 나아가기 위해 DB 접근이 필요하다.
 
-## PostgreSQL Read-only 접근 구현 [`요구사항 B-03`]
+## 2. PostgreSQL Read-only 접근 구현 [`요구사항 B-03`]
 
 ### app/db/connection.py 작성
 [문제] repository가 DB에 접근하기 위해 필요하다.
@@ -244,7 +244,7 @@ snapshot tables: 10
 ```
 최초 DB의 스냅샷을 저장했다: `outputs/db_before.json`
 
-## E5 Query Embedding [`요구사항 B-04`]
+## 3. E5 Query Embedding [`요구사항 B-04`]
 
 ### app/rag/embeddings.py 작성
 [해결] query를 E5 모델에 전달하고 CUDA 벡터 생성  
@@ -257,7 +257,7 @@ dimension: 384
 finite: True
 ``` 
 
-## Agent와 Tool 계약 생성 후 DB 조회 경로 연결: Agent·Tool·Validator·Retriever
+## 4. Agent와 Tool 계약 생성 후 DB 조회 경로 연결: Agent·Tool·Validator·Retriever
 
 ### app/services/metrics.py 작성
 [해결] ask 요청에 대해 예산과 측정 기록을 맡는 Meter 클래스 구현
