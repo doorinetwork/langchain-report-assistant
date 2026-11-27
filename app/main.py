@@ -50,17 +50,19 @@ logger = logging.getLogger(__name__)
 # 2. Application Runtime
 # ============================================================
 
+async def resolve(value: Any) -> Any:
+    """Resolve synchronous or asynchronous return values."""
+    if inspect.isawaitable(value):
+        return await value
+    return value
+
+
 async def initialize_runtime(app: FastAPI) -> None:
     """Initialize application runtime."""
-
     try:
         from app.core.runtime import build_runtime
 
-        runtime = build_runtime()
-
-        if inspect.isawaitable(runtime):
-            runtime = await runtime
-
+        runtime = await resolve(build_runtime())
         app.state.runtime = runtime
         logger.info("Application runtime initialized successfully.")
 
@@ -79,14 +81,12 @@ async def initialize_runtime(app: FastAPI) -> None:
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """Application startup and shutdown lifecycle."""
-
     logger.info("Starting LangChain Report Assistant...")
     await initialize_runtime(app)
 
     yield
 
     logger.info("Shutting down LangChain Report Assistant.")
-
     runtime = getattr(app.state, "runtime", None)
 
     if runtime is not None:
@@ -125,7 +125,6 @@ async def validation_exception_handler(
     exc: RequestValidationError,
 ):
     """Return validation errors in a consistent API format."""
-
     return JSONResponse(
         status_code=422,
         content={
@@ -144,7 +143,6 @@ def runtime_pending_response(
     message: str = "Application runtime is not implemented yet.",
 ) -> JSONResponse:
     """Return a consistent response while the initial runtime is incomplete."""
-
     return JSONResponse(
         status_code=500,
         content={
@@ -184,7 +182,6 @@ class AgentAskRequest(BaseModel):
     @classmethod
     def strip_question(cls, value):
         """Remove surrounding whitespace before validation."""
-
         return value.strip() if isinstance(value, str) else value
 
 
@@ -196,6 +193,13 @@ class AgentAskResponse(BaseModel):
     answer: Any = None
     evidence: list[Any] = Field(default_factory=list)
     trace: Any = None
+    validation: dict[str, bool] = Field(
+        default_factory=lambda: {
+            "citations_match_context": False,
+            "required_tools_observed": False,
+        }
+    )
+    tool_trace: list[dict[str, str]] = Field(default_factory=list)
     elapsed_ms: float
     error: str | None = None
 
@@ -205,29 +209,15 @@ class RagDebugRequest(BaseModel):
 
     query: str = Field(..., min_length=1)
     report_id: str | None = None
-    top_k: int = Field(
-        default=5,
-        ge=1,
-        le=50,
-    )
+    top_k: int = Field(default=5, ge=1, le=50)
 
 
 # ============================================================
 # 6. Common Utility Functions
 # ============================================================
 
-async def resolve(value: Any) -> Any:
-    """Resolve synchronous or asynchronous return values."""
-
-    if inspect.isawaitable(value):
-        return await value
-
-    return value
-
-
 def get_runtime(request: Request) -> Any:
     """Get initialized application runtime."""
-
     runtime = getattr(request.app.state, "runtime", None)
 
     if runtime is None:
@@ -246,48 +236,110 @@ def get_runtime(request: Request) -> Any:
 
 
 def extract_answer(result: Any) -> Any:
-    """Extract final answer from LangChain create_agent result."""
-
+    """Extract final answer from Agent result."""
     if not isinstance(result, dict):
         return result
 
-    structured = result.get("structured_response")
+    answer = result.get("answer")
+    if answer is not None:
+        if isinstance(answer, list):
+            text_parts = [
+                item.get("text", "")
+                for item in answer
+                if isinstance(item, dict) and item.get("type") == "text"
+            ]
+            if text_parts:
+                return "\n".join(text_parts)
+        return answer
 
+    structured = result.get("structured_response")
     if structured is not None:
         if hasattr(structured, "model_dump"):
             return structured.model_dump()
-
         return structured
 
     messages = result.get("messages", [])
-
     if messages:
         last_message = messages[-1]
+        content = (
+            last_message.get("content")
+            if isinstance(last_message, dict)
+            else getattr(last_message, "content", None)
+        )
 
-        if isinstance(last_message, dict):
-            return last_message.get("content")
+        if isinstance(content, list):
+            text_parts = [
+                item.get("text", "")
+                for item in content
+                if isinstance(item, dict) and item.get("type") == "text"
+            ]
+            if text_parts:
+                return "\n".join(text_parts)
 
-        return getattr(last_message, "content", str(last_message))
+        return content
 
-    return result.get("answer", result)
+    return result
 
 
 def extract_evidence(result: Any) -> list[Any]:
-    """Extract Evidence from Agent result."""
-
+    """Extract evidence from Agent result."""
     if not isinstance(result, dict):
         return []
 
-    return result.get("evidence", [])
+    evidence = result.get("evidence", [])
+    return evidence if isinstance(evidence, list) else []
 
 
 def extract_trace(result: Any) -> Any:
-    """Extract execution trace from Agent result."""
-
+    """Extract detailed execution trace from Agent result."""
     if not isinstance(result, dict):
         return None
-
     return result.get("trace")
+
+
+def extract_validation(result: Any) -> dict[str, bool]:
+    """Extract Agent validation results."""
+    default = {
+        "citations_match_context": False,
+        "required_tools_observed": False,
+    }
+
+    if not isinstance(result, dict):
+        return default
+
+    validation = result.get("validation")
+    if not isinstance(validation, dict):
+        return default
+
+    return {
+        "citations_match_context": (
+            validation.get("citations_match_context") is True
+        ),
+        "required_tools_observed": (
+            validation.get("required_tools_observed") is True
+        ),
+    }
+
+
+def extract_tool_trace(result: Any) -> list[dict[str, str]]:
+    """Extract actual tool execution results."""
+    if not isinstance(result, dict):
+        return []
+
+    tool_trace = result.get("tool_trace", [])
+    if not isinstance(tool_trace, list):
+        return []
+
+    return [
+        {
+            "tool": str(item["tool"]),
+            "status": str(item["status"]),
+        }
+        for item in tool_trace
+        if isinstance(item, dict)
+        and "tool" in item
+        and "status" in item
+    ]
 
 
 # ============================================================
@@ -301,7 +353,6 @@ def extract_trace(result: Any) -> Any:
 )
 async def health_check(request: Request):
     """Check server, database, GPU and application runtime readiness."""
-
     runtime = getattr(request.app.state, "runtime", None)
 
     if runtime is None:
@@ -317,10 +368,8 @@ async def health_check(request: Request):
             result = health if isinstance(health, dict) else {}
         else:
             from app.core.preflight import run_preflight
-
             result = await resolve(run_preflight())
 
-        # Initial skeleton is not a completed application runtime.
         components = result.get("components", {})
 
         if (
@@ -368,8 +417,7 @@ async def ask_agent(
     payload: AgentAskRequest,
     request: Request,
 ):
-    """Execute LangChain create_agent."""
-
+    """Execute the LangChain Agent."""
     request_id = str(uuid.uuid4())
     start_time = time.perf_counter()
 
@@ -380,7 +428,6 @@ async def ask_agent(
             return runtime_pending_response()
 
         agent = getattr(runtime, "agent", None)
-
         if agent is None:
             return runtime_pending_response(
                 "Agent has not been implemented yet."
@@ -416,6 +463,14 @@ async def ask_agent(
         answer = extract_answer(result)
         evidence = extract_evidence(result)
         trace = extract_trace(result)
+        validation = extract_validation(result)
+        tool_trace = extract_tool_trace(result)
+
+        result_status = (
+            result.get("status", "success")
+            if isinstance(result, dict)
+            else "success"
+        )
 
         logger.info(
             "Agent request completed | request_id=%s | elapsed_ms=%.2f",
@@ -425,10 +480,12 @@ async def ask_agent(
 
         return AgentAskResponse(
             request_id=request_id,
-            status="success",
+            status=result_status,
             answer=answer,
             evidence=evidence,
             trace=trace,
+            validation=validation,
+            tool_trace=tool_trace,
             elapsed_ms=elapsed_ms,
         )
 
@@ -468,9 +525,7 @@ async def rag_debug(
     request: Request,
 ):
     """Debug RAG retrieval and reranking."""
-
     runtime = get_runtime(request)
-
     debug_method = getattr(runtime, "rag_debug", None)
 
     if debug_method is None:
@@ -515,7 +570,6 @@ async def rag_debug(
 
     except Exception:
         logger.exception("RAG debug execution failed.")
-
         raise HTTPException(
             status_code=500,
             detail="RAG debug execution failed.",
@@ -536,9 +590,7 @@ async def get_agent_run(
     request: Request,
 ):
     """Retrieve Agent execution information."""
-
     runtime = get_runtime(request)
-
     run_store = getattr(runtime, "run_store", None)
 
     if run_store is None:
@@ -590,7 +642,6 @@ async def get_agent_run(
             "Failed to retrieve Agent run | request_id=%s",
             request_id,
         )
-
         raise HTTPException(
             status_code=500,
             detail="Failed to retrieve Agent run.",
