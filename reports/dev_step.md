@@ -490,3 +490,20 @@ langchain_openai.chat_models.base.OpenAIInvalidRequestError: Error code: 400 - U
 Unsupported parameter: 'temperature' is not supported with this model.`   
 위 메시지로부터 모델이 `temperature`를 지원하지 않아 HTTP 400 오류가 발생했음을 알 수 있다.
 
+### app/agent.py 재수정
+[해결] `temperature` 파라미터 제외  
+
+### app/main.py 수정
+[해결] 응답 JSON에 `validation`과 `tool_trace` 필드 추가
+[결과확인]
+```
+$ python -m test.006_test --http --allow-paid-llm
+HTTP 200 GET /health
+{'status': 'ok', 'application': 'langchain-report-assistant', 'server': 'ready', 'runtime': 'ready', 'db': 'ready', 'database': 'report_agent_lab', 'gpu': 'cuda:0', 'eligible_vectors': 181, 'llm': 'configured', 'llm_configured': True, 'llm_live_verified': False, 'checks': {'gpu': {'status': 'ready', 'cuda_available': True, 'device_count': 1, 'device': 'NVIDIA GeForce RTX 5080 Laptop GPU', 'device_id': 0, 'device_path': 'cuda:0', 'total_memory_gb': 15.92, 'tensor_test': 'passed'}, 'database': {'db': 'ready', 'database': 'report_agent_lab', 'pgvector': '0.8.7', 'categories': ['DAILY_WORK', 'DATA_PROCESSING', 'EXPERIMENT', 'MEETING', 'PROMPT', 'RESEARCH_PLAN'], 'eligible_vectors': 181}}}
+HTTP 422 POST /api/v1/agent/ask
+{'error': {'code': 'VALIDATION_ERROR', 'message': 'Request validation failed.', 'details': {'errors': [{'type': 'string_too_short', 'loc': ['body', 'question'], 'msg': 'String should have at least 1 character', 'input': '', 'ctx': {'min_length': 1}}]}}}
+HTTP 200 POST /api/v1/agent/ask
+{'request_id': 'e62583ce-85e4-4c40-b3f0-5403fcb71927', 'status': 'completed', 'answer': '보고서 63의 현재 인덱싱 상태는 **ready**이며, revision은 **1**입니다.', 'evidence': [], 'trace': {'model_calls': 2, 'tool_calls': [{'name': 'lookup_status', 'tool_call_id': 'call_54da410b12784823b99c95f70fbe4019', 'status': 'completed'}], 'tool_call_count': 1}, 'validation': {'citations_match_context': True, 'required_tools_observed': True}, 'tool_trace': [{'tool': 'lookup_status', 'status': 'found'}], 'elapsed_ms': 4472.01, 'error': None}
+[PASS] TEST 006
+```
+실제 LLM을 호출하고 `lookup_status` tool을 호출하는 것에 성공했다.
