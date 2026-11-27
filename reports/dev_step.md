@@ -1,6 +1,6 @@
 # LangChain report assistant 구현 프로젝트: 요구사항에서 시스템 설계와 구현까지
 
-## 초기 설정
+## 초기 설정 [`요구사항 B-01, B-02`]
 
 ### initial project structure setup
 SRS에 제시된 폴더 구조와 파일들을 생성한다. 파일은 빈 내용으로 시작한다.
@@ -104,5 +104,143 @@ HTTP 500 POST /api/v1/agent/ask
 |/api/v1/agent/runs/{request_id}	|실행 이력 조회	|미구현|
 |/api/v1/rag/debug	|RAG 디버깅	|미구현|
 
-`002_test.py`를 통과하며 현재 단계에서 위의 미구현 사항들을 확인할 수 있다.
+`002_test.py`를 통과하며 현재 단계의 미구현 사항들을 조회할 수 있다.
+
+## PostgreSQL Read-only 접근 구현 [`요구사항 B-03`]
+
+### app/db/connection.py 작성
+[문제] repository가 DB에 접근하기 위해 필요하다.
+[결과확인]
+```
+$ python -c "from app.db.connection import check_database_connection; print(check_database_connection())"
+{'status': 'ready', 'database': 'report_agent_lab', 'server_version': '18.6', 'read_only': True}
+```
+`report_agent_lab` 데이터베이스에 정상적으로 연결되었음을 확인했다.
+
+### app/db/repository.py 작성
+[문제] 실제 데이터베이스 스키마에 맞춰 작성한다.
+[해결] ERD에 제시된 기존 10개 테이블을 PostgreSQL에서 확인하고, 6종의 카테고리 또한 확인한다. 이후 실제 DB 조회가 가능하도록 구현한다.
+
+## 중간점검: 004_test
+
+### test.004_test 수행
+```
+$ python -m test.004_test
+Traceback (most recent call last):
+  File "<frozen runpy>", line 203, in _run_module_as_main
+  File "<frozen runpy>", line 88, in _run_code
+  File "C:\workspace\langchain-report-assistant\test\004_test.py", line 29, in <module>
+    main()
+    ~~~~^^
+  File "C:\workspace\langchain-report-assistant\test\004_test.py", line 7, in main
+    from app.core.settings import load_settings
+ImportError: cannot import name 'load_settings' from 'app.core.settings' (C:\workspace\langchain-report-assistant\app\core\settings.py)
+```
+
+### app/core/settings.py 수정
+[문제] 테스트 코드에서 `from app.core.settings import load_settings`와 같이 `load_settings`를 import하려고 한다.
+[해결] settings.py에서 설정을 호출하는 함수명을 `load_settings`로 수정한다.
+
+### test.004_test 재수행
+```
+$ python -m test.004_test
+Traceback (most recent call last):
+  File "<frozen runpy>", line 203, in _run_module_as_main
+  File "<frozen runpy>", line 88, in _run_code
+  File "C:\workspace\langchain-report-assistant\test\004_test.py", line 29, in <module>
+    main()
+    ~~~~^^
+  File "C:\workspace\langchain-report-assistant\test\004_test.py", line 8, in main
+    from app.db.connection import Database
+  File "C:\workspace\langchain-report-assistant\app\db\connection.py", line 15, in <module>
+    from app.core.settings import settings
+ImportError: cannot import name 'settings' from 'app.core.settings' (C:\workspace\langchain-report-assistant\app\core\settings.py)
+```
+
+### app/db/connection.py 수정
+[문제] `connection.py`에서 `load_settings`에 해당하는 객체를 위에서 기존에 다른 이름으로 만들어두었던 함수명으로 import하고 있다.
+[해결] 해당 import문을 `load_settings`로 수정한다.
+
+### test.004_test 재수행
+```
+$ python -m test.004_test
+Traceback (most recent call last):
+  File "<frozen runpy>", line 203, in _run_module_as_main
+  File "<frozen runpy>", line 88, in _run_code
+  File "C:\workspace\langchain-report-assistant\test\004_test.py", line 29, in <module>
+    main()
+    ~~~~^^
+  File "C:\workspace\langchain-report-assistant\test\004_test.py", line 8, in main
+    from app.db.connection import Database
+ImportError: cannot import name 'Database' from 'app.db.connection' (C:\workspace\langchain-report-assistant\app\db\connection.py)
+```
+
+### app/db/connection.py 재수정: Database 클래스 구현
+[문제] Database 클래스 미구현
+[해결] Database 클래스 구현
+
+### app/core/settings.py 수정
+[해결] SQLAlchemy가 사용할 `database_url`, `db_timeout_ms` 프로퍼티 추가
+
+### app/services/errors.py 작성
+[해결] `connection.py`의 `ServiceError`를 처리
+
+### app/db/repository.py 수정
+[해결] SQLAlchemy 사용에 맞게 수정
+
+### app/core/preflight.py 수정
+[해결] 설정 객체로 `load_settings` 사용
+
+### [해결] test.004_test 재수행
+```
+$ python -m test.004_test
+{
+  "status": "ok",
+  "database": "report_agent_lab",
+  "gpu": "cuda:0",
+  "eligible_vectors": 181,
+  "llm_configured": true,
+  "llm_live_verified": false,
+  "checks": {
+    "gpu": {
+      "status": "ready",
+      "cuda_available": true,
+      "device_count": 1,
+      "device": "NVIDIA GeForce RTX 5080 Laptop GPU",
+      "device_id": 0,
+      "device_path": "cuda:0",
+      "total_memory_gb": 15.92,
+      "tensor_test": "passed"
+    },
+    "database": {
+      "db": "ready",
+      "database": "report_agent_lab",
+      "pgvector": "0.8.7",
+      "categories": [
+        "DAILY_WORK",
+        "DATA_PROCESSING",
+        "EXPERIMENT",
+        "MEETING",
+        "PROMPT",
+        "RESEARCH_PLAN"
+      ],
+      "eligible_vectors": 181
+    }
+  }
+}
+{'status': 'found', 'report_id': 63, 'category_code': 'RESEARCH_PLAN', 'index_status': 'ready', 'revision': 1, 'embedding_fresh': True}
+{'status': 'not_found', 'report_id': 999999}
+[PASS] TEST 004
+```
+004_test가 기대하는 결과를 확인할 수 있다. (설정·DB·CUDA Preflight, 정상/미존재 ID 조회)
+
+## 중간점검: 005_test
+
+### test.005_test 수행
+```
+$ python -m test.005_test
+snapshot tables: 10
+[PASS] TEST 005
+```
+최초 DB의 스냅샷을 저장했다: `outputs/db_before.json`
 
