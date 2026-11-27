@@ -86,6 +86,17 @@ async def lifespan(app: FastAPI):
     yield
 
     logger.info("Shutting down LangChain Report Assistant.")
+
+    runtime = getattr(app.state, "runtime", None)
+
+    if runtime is not None:
+        close_method = getattr(runtime, "close", None)
+        if close_method is not None:
+            try:
+                await resolve(close_method())
+            except Exception:
+                logger.exception("Failed to close application runtime.")
+
     app.state.runtime = None
 
 
