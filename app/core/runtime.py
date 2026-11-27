@@ -1,67 +1,142 @@
 
-"""
-app/core/runtime.py
+"""Application runtime: database, RAG, tools, and agent lifecycle."""
 
-Application runtime assembly for LangChain Report Assistant.
-This initial version provides the runtime structure without
-activating Agent, RAG, or run storage components.
-"""
-
-from dataclasses import dataclass
 from typing import Any
 
-from app.core.preflight import run_preflight
+from app.core.settings import load_settings
+from app.db.connection import Database
+from app.db.repository import Repository
+from app.rag.retriever import Retriever
+from app.services.metrics import Meter
+from app.tools.db_tool import make_db_tool
+from app.agent import AgentService
 
 
-@dataclass
-class ApplicationRuntime:
-    """Container for application runtime components."""
+class Runtime:
+    """Application-wide runtime and dependency container."""
 
-    preflight_result: dict[str, Any]
-    agent: Any | None = None
-    rag: Any | None = None
-    run_store: Any | None = None
+    def __init__(self, settings=None):
+        self.settings = settings if settings is not None else load_settings()
 
-    @property
-    def is_ready(self) -> bool:
-        """Return True only when preflight and Agent are ready."""
+        self.db = None
+        self.repository = None
+        self.meter = None
+        self.db_tool = None
+        self.retriever = None
+        self.agent = None
+        self._closed = False
 
-        return (
-            self.preflight_result.get("status") == "ok"
-            and self.agent is not None
+        try:
+            self._initialize()
+        except Exception:
+            self.close()
+            raise
+
+    def _initialize(self) -> None:
+        """Initialize application dependencies."""
+
+        self.db = Database(self.settings)
+        self.repository = Repository(self.db)
+        self.meter = Meter(self.settings)
+
+        self.db_tool = make_db_tool(
+            repository=self.repository,
+            description="보고서 ID를 이용해 현재 인덱싱 상태를 조회한다.",
+            meter=self.meter,
+        )
+
+        self.retriever = Retriever(
+            repository=self.repository,
+            settings=self.settings,
+        )
+
+        self.agent = AgentService(
+            settings=self.settings,
+            tools=[self.db_tool],
+            retriever=self.retriever,
+            meter=self.meter,
         )
 
     def health(self) -> dict[str, Any]:
-        """Return current runtime health information."""
+        """Return database and GPU readiness information."""
 
-        agent_ready = self.agent is not None
-        rag_ready = self.rag is not None
-        run_store_ready = self.run_store is not None
-        preflight_ok = self.preflight_result.get("status") == "ok"
+        from app.core.preflight import preflight
+
+        if self._closed or self.repository is None:
+            raise RuntimeError("Application runtime is not available.")
+
+        return preflight(
+            settings=self.settings,
+            repository=self.repository,
+        )
+
+    def rag_debug(
+        self,
+        query: str,
+        report_id: str | int | None = None,
+        top_k: int = 5,
+    ) -> dict[str, Any]:
+        """Execute RAG retrieval for the debug endpoint."""
+
+        if self._closed or self.retriever is None:
+            raise RuntimeError("RAG retriever is not available.")
+
+        if not isinstance(query, str) or not query.strip():
+            raise ValueError("query must not be empty.")
+
+        if isinstance(report_id, str):
+            report_id = report_id.strip()
+            if not report_id:
+                report_id = None
+            else:
+                try:
+                    report_id = int(report_id)
+                except ValueError:
+                    raise ValueError("report_id must be a positive integer.") from None
+
+        if report_id is not None:
+            if isinstance(report_id, bool) or not isinstance(report_id, int) or report_id <= 0:
+                raise ValueError("report_id must be a positive integer.")
+
+        if isinstance(top_k, bool) or not isinstance(top_k, int) or top_k < 1:
+            raise ValueError("top_k must be a positive integer.")
+
+        results = self.retriever.search(
+            query=query.strip(),
+            top_k=top_k,
+            report_id=report_id,
+        )
 
         return {
-            "status": "ready" if self.is_ready else "not_ready",
-            "phase": "active" if self.is_ready else "initial_skeleton",
-            "preflight": self.preflight_result,
-            "components": {
-                "agent": "ready" if agent_ready else "not_implemented",
-                "rag": "ready" if rag_ready else "not_implemented",
-                "run_store": "ready" if run_store_ready else "not_implemented",
-            },
-            "checks": {
-                "preflight": preflight_ok,
-                "agent": agent_ready,
-                "rag": rag_ready,
-                "run_store": run_store_ready,
-            },
+            "query": query.strip(),
+            "report_id": report_id,
+            "top_k": top_k,
+            "result_count": len(results),
+            "results": results,
         }
 
+    def close(self) -> None:
+        """Release runtime resources safely."""
 
-def build_runtime() -> ApplicationRuntime:
-    """Run preflight checks and assemble the initial application runtime."""
+        if self._closed:
+            return
 
-    preflight_result = run_preflight()
+        self._closed = True
 
-    return ApplicationRuntime(
-        preflight_result=preflight_result,
-    )
+        if self.db is not None:
+            self.db.close()
+
+
+ApplicationRuntime = Runtime
+
+
+def build_runtime(settings=None) -> Runtime:
+    """Build and return an application runtime."""
+
+    return Runtime(settings=settings)
+
+
+def initialize_runtime(settings=None) -> Runtime:
+    """Compatibility entry point for application startup."""
+
+    return build_runtime(settings=settings)
